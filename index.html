@@ -45,6 +45,18 @@ ol.lb li:nth-child(1) .rk{color:var(--acc)}
 ol.lb .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 ol.lb .tm{font-variant-numeric:tabular-nums;font-weight:800;white-space:nowrap}
 ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
+.hatrow{display:flex;gap:14px;align-items:center}
+.hatrow select{flex:1;min-height:46px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;font:inherit}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.sw button{width:30px;height:30px;min-height:30px;padding:0;border-radius:50%;border:3px solid transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.score{display:flex;justify-content:center;align-items:center;gap:14px;margin-bottom:10px;font-weight:700}
+.score .big{font-size:26px}
+.sw button[aria-pressed=true]{border-color:var(--ink)}
+#hatPrev{width:72px;height:72px;border-radius:14px;background:#140f2e;flex:none}
+#board h3{font-size:15px;margin:20px 0 8px}
+.h2h{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.h2h li{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:10px;background:var(--bg)}
+.h2h b{font-variant-numeric:tabular-nums}
 @media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
@@ -52,7 +64,7 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
 <div class="wrap">
 <header>
   <h1>Duel 1v1</h1>
-  <p>Deux joueurs, deux ordinateurs, une arène. 5 points de vie chacun : le dernier debout gagne.</p>
+  <p>Deux joueurs, deux ordinateurs, une arène. 5 points de vie par manche, le premier à 3 manches gagne le match.</p>
 </header>
 
 <section class="card" id="game">
@@ -60,6 +72,18 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
     <label class="field">Votre pseudo
       <input id="pseudo" maxlength="20" autocomplete="nickname" placeholder="ex. Arnaud">
     </label>
+    <div class="field">Votre chapeau
+      <div class="hatrow">
+        <canvas id="hatPrev" width="72" height="72"></canvas>
+        <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+          <select id="hatSel" aria-label="Chapeau">
+            <option value="none">Aucun</option><option value="cap">Casquette</option><option value="crown">Couronne</option>
+            <option value="top">Haut-de-forme</option><option value="beanie">Bonnet à pompon</option><option value="horns">Cornes de diable</option>
+          </select>
+          <div class="sw" id="sw" role="group" aria-label="Couleur du chapeau"></div>
+        </div>
+      </div>
+    </div>
     <button class="go" id="btnCreate">Créer une partie</button>
     <div class="mute" style="text-align:center">ou</div>
     <div class="row">
@@ -83,9 +107,10 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
   </div>
 
   <div id="arena" class="hidden">
+    <div class="score" id="score"><span id="scMe" style="color:#d4a800"></span><span class="big" id="scNum">0 – 0</span><span id="scOpp" style="color:var(--bad)"></span></div>
     <canvas id="cv" width="800" height="480"></canvas>
     <div class="bar">
-      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · souris pour viser · clic/espace pour tirer · E pour narguer · <b style="color:var(--good)">éclair vert</b> = boost de vitesse</span>
+      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · souris pour viser · clic/espace pour tirer · E pour narguer · premier à 3 manches · <b style="color:var(--good)">éclair vert</b> = boost de vitesse</span>
       <span class="row">
         <button class="go hidden" id="btnAgain">Revanche</button>
         <button class="ghost" id="btnLeave2">Quitter</button>
@@ -98,6 +123,10 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
   <h2>Classement</h2>
   <p class="sub" id="boardSub">Chargement…</p>
   <ol class="lb" id="lb"></ol>
+  <h3 id="h2hTitle" class="hidden">Vos face-à-face</h3>
+  <ul class="h2h" id="h2h"></ul>
+  <h3 id="lastTitle" class="hidden">Derniers matchs</h3>
+  <ul class="h2h" id="last"></ul>
 </aside>
 </div>
 
@@ -148,6 +177,11 @@ function makeMap(seed) {
 const COL_ME = '#ffd31a', COL_OPP = '#ff5d73', COL_BOOST = '#2fd48a';
 const BOOST_MULT = 1.6, BOOST_MS = 5000, BOOST_LIFE = 8000, TAUNT = 'Beya t’es nul', TAUNT_MS = 2200;
 let boosts = [], lastTaunt = 0;
+const WIN_ROUNDS = 3; let myWins = 0, oppWins = 0, nextRoundAt = 0;
+const HATS = ['none', 'cap', 'crown', 'top', 'beanie', 'horns'];
+const HAT_COLS = ['#ff5d73', '#2fd48a', '#4aa8ff', '#b46bff', '#ff9f1c', '#ffffff', '#1a1238', '#ffd31a'];
+let myHat = { s: 'cap', c: '#4aa8ff' };
+const cleanHat = h => ({ s: HATS.includes(h && h.s) ? h.s : 'none', c: /^#[0-9a-f]{6}$/i.test(h && h.c) ? h.c : '#ffffff' });
 
 const cv = $('cv'), ctx = cv.getContext('2d');
 let channel = null, role = null, code = null, myName = '', myKey = '';
@@ -195,7 +229,7 @@ async function enter(c, r) {
     .on('broadcast', { event: 'again' }, () => { oppReady = true; tryRestart(); })
     .on('presence', { event: 'sync' }, onPresence)
     .subscribe(async s => {
-      if (s === 'SUBSCRIBED') await channel.track({ name: myName, role, t: Date.now() });
+      if (s === 'SUBSCRIBED') await channel.track({ name: myName, role, t: Date.now(), hat: myHat });
       else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') { leave(); $('menuMsg').textContent = 'Connexion au serveur impossible, réessayez.'; }
     });
   if (role === 'guest') setTimeout(() => { if (phase === 'lobby' && role === 'guest') { leave(); $('menuMsg').textContent = 'Partie introuvable : vérifiez le code.'; } }, 6000);
@@ -209,8 +243,8 @@ function onPresence() {
   const other = ps.slice(0, 2).find(p => p.k !== myKey);
   if (other && (phase === 'lobby')) {
     if (role === 'guest' && other.role !== 'host') return;
-    opp = { ...spawn(other.role), tx: 0, ty: 0, hp: MAXHP, name: String(other.name || 'Adversaire').slice(0, 20) };
-    startRound();
+    opp = { ...spawn(other.role), tx: 0, ty: 0, hp: MAXHP, name: String(other.name || 'Adversaire').slice(0, 20), hat: cleanHat(other.hat) };
+    startMatch();
   } else if (!other && phase !== 'lobby' && phase !== 'menu') {
     if (role === 'host') { round = 0; phase = 'lobby'; show('lobby'); $('lobbyMsg').textContent = 'L’adversaire est parti. En attente d’un nouveau joueur…'; }
     else { leave(); $('menuMsg').textContent = 'L’adversaire a quitté la partie.'; }
@@ -220,8 +254,8 @@ function onPresence() {
 function enterSolo() {
   const n = getName(); if (!n) return;
   round = 0; myName = n; role = 'host'; solo = true; $('menuMsg').textContent = '';
-  opp = { ...spawn('guest'), tx: 0, ty: 0, hp: MAXHP, name: 'Robot (test)' };
-  startRound();
+  opp = { ...spawn('guest'), tx: 0, ty: 0, hp: MAXHP, name: 'Robot (test)', hat: { s: HATS[1 + Math.floor(Math.random() * 5)], c: HAT_COLS[Math.floor(Math.random() * 7)] } };
+  startMatch();
 }
 
 function botUpdate(dt, now) {
@@ -244,22 +278,33 @@ function botUpdate(dt, now) {
   }
 }
 
+function startMatch() {
+  myWins = oppWins = 0; meReady = oppReady = false; recorded = false;
+  $('btnAgain').classList.add('hidden');
+  startRound();
+}
+
+function updateScore() {
+  $('scMe').textContent = myName + ' (vous)'; $('scOpp').textContent = opp ? opp.name : '';
+  $('scNum').textContent = `${myWins} – ${oppWins}`;
+}
+
 function startRound() {
+  updateScore();
   round++;
   const seed = solo ? String(Math.random()) : code + '-' + round;
   WALLS = makeMap(seed);
   boosts = makeBoosts(seed);
   bot.next = performance.now() + 3600;
-  me = { ...spawn(role), hp: MAXHP, boostUntil: 0, tauntUntil: 0 };
+  me = { ...spawn(role), hp: MAXHP, boostUntil: 0, tauntUntil: 0, hat: myHat };
   const o = spawn(role === 'host' ? 'guest' : 'host');
   Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP, boostUntil: 0, tauntUntil: 0 });
-  bullets = []; meReady = oppReady = false; recorded = false; result = '';
-  $('btnAgain').classList.add('hidden');
+  bullets = []; result = '';
   phase = 'countdown'; countEnd = performance.now() + 3000;
   show('arena');
 }
 
-function tryRestart() { if (meReady && oppReady && phase === 'over') startRound(); }
+function tryRestart() { if (meReady && oppReady && phase === 'over') startMatch(); }
 
 function onOppHp(hp) {
   if (!opp) return;
@@ -269,7 +314,11 @@ function onOppHp(hp) {
 }
 
 function endRound(win) {
-  phase = 'over'; result = win ? 'win' : 'lose';
+  if (phase !== 'play') return;
+  if (win) myWins++; else oppWins++;
+  result = win ? 'win' : 'lose'; updateScore();
+  if (myWins < WIN_ROUNDS && oppWins < WIN_ROUNDS) { phase = 'roundover'; nextRoundAt = performance.now() + 2500; return; }
+  phase = 'over';
   $('btnAgain').classList.remove('hidden'); $('btnAgain').textContent = 'Revanche';
   if (solo) return;
   if (win && !recorded) {
@@ -289,6 +338,7 @@ let prev = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
   if (phase === 'countdown' && now >= countEnd) phase = 'play';
+  if (phase === 'roundover' && now >= nextRoundAt) startRound();
   if (me && opp) update(dt, now);
   if (!$('arena').classList.contains('hidden')) draw(now);
   requestAnimationFrame(loop);
@@ -340,17 +390,31 @@ function update(dt, now) {
 }
 
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function drawHat(c2, hat) {
+  if (!hat || hat.s === 'none') return;
+  const y = -R + 3; c2.save(); c2.fillStyle = hat.c; c2.strokeStyle = '#140f2e'; c2.lineWidth = 2; c2.lineJoin = 'round';
+  c2.beginPath();
+  if (hat.s === 'cap') { c2.arc(0, y, 12, Math.PI, 0); c2.closePath(); c2.fill(); c2.stroke(); c2.beginPath(); c2.rect(4, y - 3, 14, 4); c2.fill(); c2.stroke(); }
+  else if (hat.s === 'crown') { c2.moveTo(-12, y); c2.lineTo(-12, y - 13); c2.lineTo(-6, y - 6); c2.lineTo(0, y - 15); c2.lineTo(6, y - 6); c2.lineTo(12, y - 13); c2.lineTo(12, y); c2.closePath(); c2.fill(); c2.stroke(); }
+  else if (hat.s === 'top') { c2.rect(-9, y - 18, 18, 18); c2.fill(); c2.stroke(); c2.beginPath(); c2.rect(-15, y - 3, 30, 5); c2.fill(); c2.stroke(); c2.fillStyle = 'rgba(0,0,0,.35)'; c2.fillRect(-8, y - 7, 16, 3); }
+  else if (hat.s === 'beanie') { c2.arc(0, y, 12, Math.PI, 0); c2.closePath(); c2.fill(); c2.stroke(); c2.beginPath(); c2.arc(0, y - 14, 4.5, 0, Math.PI * 2); c2.fillStyle = '#ffffff'; c2.fill(); c2.stroke(); }
+  else if (hat.s === 'horns') { for (const sgn of [-1, 1]) { c2.beginPath(); c2.moveTo(sgn * 5, y + 1); c2.quadraticCurveTo(sgn * 9, y - 8, sgn * 14, y - 14); c2.lineTo(sgn * 12, y + 2); c2.closePath(); c2.fill(); c2.stroke(); } }
+  c2.restore();
+}
+
 function drawPlayer(p, col, name, hp, hit, now) {
   ctx.save(); ctx.translate(p.x, p.y);
   if (now < p.boostUntil) { ctx.beginPath(); ctx.arc(0, 0, R + 6 + Math.sin(now / 60) * 2, 0, Math.PI * 2); ctx.strokeStyle = COL_BOOST; ctx.lineWidth = 3; ctx.stroke(); }
   ctx.rotate(p.a); ctx.fillStyle = '#f3f0ff'; ctx.fillRect(R - 4, -4, 16, 8); ctx.rotate(-p.a);
   ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = hit > 0 ? '#ffffff' : col; ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = '#140f2e'; ctx.stroke();
+  drawHat(ctx, p.hat);
+  const off = p.hat && p.hat.s !== 'none' ? 16 : 0;
   ctx.font = '600 13px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#f3f0ff';
-  ctx.fillText(name, 0, -R - 16);
-  for (let i = 0; i < MAXHP; i++) { ctx.fillStyle = i < hp ? col : '#342a6b'; ctx.fillRect(-MAXHP * 6 + i * 12 + 1, -R - 11, 10, 5); }
+  ctx.fillText(name, 0, -R - 16 - off);
+  for (let i = 0; i < MAXHP; i++) { ctx.fillStyle = i < hp ? col : '#342a6b'; ctx.fillRect(-MAXHP * 6 + i * 12 + 1, -R - 11 - off, 10, 5); }
   if (now < p.tauntUntil) {
-    ctx.font = '800 15px Inter, sans-serif'; const tw = ctx.measureText(TAUNT).width + 22, by = -R - 62;
+    ctx.font = '800 15px Inter, sans-serif'; const tw = ctx.measureText(TAUNT).width + 22, by = -R - 62 - off;
     const bx = Math.max(-p.x + 4, Math.min(W - p.x - tw - 4, -tw / 2));
     ctx.fillStyle = '#ffffff'; rr(bx, by, tw, 30, 10); ctx.fill();
     ctx.beginPath(); ctx.moveTo(-7, by + 30); ctx.lineTo(7, by + 30); ctx.lineTo(0, by + 38); ctx.fill();
@@ -379,6 +443,13 @@ function draw(now) {
   if (me) drawPlayer(me, COL_ME, myName + ' (vous)', me.hp, flash, now);
   if (flash > 0) { ctx.fillStyle = `rgba(255,93,115,${flash})`; ctx.fillRect(0, 0, W, HT); }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (phase === 'roundover') {
+    ctx.fillStyle = 'rgba(20,15,46,.6)'; ctx.fillRect(0, 0, W, HT);
+    ctx.font = '52px Bungee, Impact, sans-serif'; ctx.fillStyle = result === 'win' ? COL_ME : COL_OPP;
+    ctx.fillText(result === 'win' ? 'MANCHE GAGNÉE' : 'MANCHE PERDUE', W / 2, HT / 2 - 10);
+    ctx.font = '600 18px Inter, sans-serif'; ctx.fillStyle = '#f3f0ff';
+    ctx.fillText(`Manche suivante… (premier à ${WIN_ROUNDS})`, W / 2, HT / 2 + 40);
+  }
   if (phase === 'countdown') {
     const n = Math.ceil((countEnd - now) / 1000);
     ctx.fillStyle = 'rgba(20,15,46,.55)'; ctx.fillRect(0, 0, W, HT);
@@ -388,10 +459,12 @@ function draw(now) {
   if (phase === 'over') {
     ctx.fillStyle = 'rgba(20,15,46,.7)'; ctx.fillRect(0, 0, W, HT);
     ctx.font = '72px Bungee, Impact, sans-serif'; ctx.fillStyle = result === 'win' ? COL_ME : COL_OPP;
-    ctx.fillText(result === 'win' ? 'VICTOIRE' : 'DÉFAITE', W / 2, HT / 2 - 20);
+    ctx.fillText(result === 'win' ? 'VICTOIRE' : 'DÉFAITE', W / 2, HT / 2 - 30);
+    ctx.font = '28px Bungee, Impact, sans-serif'; ctx.fillStyle = '#f3f0ff'; ctx.fillText(`${myWins} – ${oppWins}`, W / 2, HT / 2 + 12);
     ctx.font = '600 18px Inter, sans-serif'; ctx.fillStyle = '#f3f0ff';
-    if (solo) ctx.fillText('Mode test : rien n’est enregistré. « Revanche » pour rejouer.', W / 2, HT / 2 + 40);
-    else ctx.fillText(meReady ? (oppReady ? '' : 'En attente de la revanche de l’adversaire…') : (oppReady ? 'L’adversaire veut une revanche !' : 'Revanche ? Cliquez sur le bouton sous l’arène.'), W / 2, HT / 2 + 40);
+    ctx.font = '600 18px Inter, sans-serif';
+    if (solo) ctx.fillText('Mode test : rien n’est enregistré. « Revanche » pour rejouer.', W / 2, HT / 2 + 56);
+    else ctx.fillText(meReady ? (oppReady ? '' : 'En attente de la revanche de l’adversaire…') : (oppReady ? 'L’adversaire veut une revanche !' : 'Revanche ? Cliquez sur le bouton sous l’arène.'), W / 2, HT / 2 + 56);
   }
   ctx.textBaseline = 'alphabetic';
 }
@@ -437,28 +510,70 @@ $('btnAgain').addEventListener('click', () => {
 });
 
 try { const p = localStorage.getItem('cm-pseudo'); if (p) $('pseudo').value = p; } catch (e) {}
+try { const h = JSON.parse(localStorage.getItem('duel-hat')); if (h) myHat = cleanHat(h); } catch (e) {}
+function drawPrev() {
+  const c2 = $('hatPrev').getContext('2d'); c2.clearRect(0, 0, 72, 72); c2.save(); c2.translate(36, 44);
+  c2.beginPath(); c2.arc(0, 0, R, 0, Math.PI * 2); c2.fillStyle = COL_ME; c2.fill(); c2.lineWidth = 3; c2.strokeStyle = '#140f2e'; c2.stroke();
+  drawHat(c2, myHat); c2.restore();
+  $('hatSel').value = myHat.s;
+  for (const b of $('sw').children) b.setAttribute('aria-pressed', b.dataset.c === myHat.c);
+  try { localStorage.setItem('duel-hat', JSON.stringify(myHat)); } catch (e) {}
+}
+for (const c of HAT_COLS) {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.c = c; b.style.background = c; b.setAttribute('aria-label', 'Couleur ' + c);
+  b.addEventListener('click', () => { myHat = { ...myHat, c }; drawPrev(); }); $('sw').appendChild(b);
+}
+$('hatSel').addEventListener('change', () => { myHat = cleanHat({ ...myHat, s: $('hatSel').value }); drawPrev(); });
+drawPrev();
 const inv = new URLSearchParams(location.search).get('partie');
 if (inv) { $('codeIn').value = inv.toUpperCase().slice(0, 4); $('menuMsg').textContent = ''; $('btnJoin').focus(); }
 
 /* ---------- classement ---------- */
+function li(cls, parts) {
+  const el = document.createElement('li'); if (cls) el.className = cls;
+  for (const [tag, c, t] of parts) { const x = document.createElement(tag); if (c) x.className = c; x.textContent = t; el.appendChild(x); }
+  return el;
+}
 async function loadBoard() {
   try {
-    const r = await fetch(REST + '/duel_board?select=name,wins,losses&order=wins.desc,losses.asc&limit=50', { headers: H });
+    const r = await fetch(REST + '/duel_wins?select=winner,loser,created_at&order=created_at.desc&limit=5000', { headers: H });
     if (!r.ok) throw new Error(r.status);
-    const list = await r.json(); const lb = $('lb'); lb.textContent = '';
-    if (!list.length) { $('boardSub').textContent = 'Aucune partie jouée : à vous de commencer !'; return; }
-    $('boardSub').textContent = `${list.length} joueur${list.length > 1 ? 's' : ''} · victoires / défaites · en direct`;
+    const rows = await r.json(), P = new Map();
+    const get = n => { const k = String(n).toLowerCase(); if (!P.has(k)) P.set(k, { name: String(n).slice(0, 20), w: 0, l: 0 }); return P.get(k); };
+    for (const x of rows) { get(x.winner).w++; get(x.loser).l++; }
+    const list = [...P.values()].sort((a, b) => b.w - a.w || a.l - b.l).slice(0, 50);
+    const lb = $('lb'); lb.textContent = '';
+    if (!list.length) $('boardSub').textContent = 'Aucun match joué : à vous de commencer !';
+    else $('boardSub').textContent = `${list.length} joueur${list.length > 1 ? 's' : ''} · matchs gagnés / perdus · en direct`;
     const meId = ($('pseudo').value || myName).trim().toLowerCase();
     list.forEach((x, i) => {
-      const li = document.createElement('li'); if (String(x.name).toLowerCase() === meId) li.className = 'me';
-      const rk = document.createElement('span'); rk.className = 'rk'; rk.textContent = i + 1;
-      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = String(x.name).slice(0, 20);
-      const tm = document.createElement('span'); tm.className = 'tm'; tm.textContent = x.wins + ' V';
-      const sm = document.createElement('small'); sm.textContent = x.losses + ' D'; tm.appendChild(sm);
-      li.append(rk, nm, tm); lb.appendChild(li);
+      const el = li(String(x.name).toLowerCase() === meId ? 'me' : '', [['span', 'rk', i + 1], ['span', 'nm', x.name], ['span', 'tm', `${x.w} V`]]);
+      const sm = document.createElement('small'); sm.textContent = `${x.l} D · ${Math.round(100 * x.w / (x.w + x.l))} %`; el.lastChild.appendChild(sm);
+      lb.appendChild(el);
+    });
+    // face-à-face du joueur
+    const vs = new Map();
+    for (const x of rows) {
+      const w = String(x.winner).toLowerCase(), l = String(x.loser).toLowerCase();
+      if (w !== meId && l !== meId) continue;
+      const other = w === meId ? x.loser : x.winner, k = String(other).toLowerCase();
+      if (!vs.has(k)) vs.set(k, { name: String(other).slice(0, 20), w: 0, l: 0 });
+      vs.get(k)[w === meId ? 'w' : 'l']++;
+    }
+    const h2h = $('h2h'); h2h.textContent = '';
+    $('h2hTitle').classList.toggle('hidden', !vs.size);
+    [...vs.values()].sort((a, b) => (b.w + b.l) - (a.w + a.l)).slice(0, 10)
+      .forEach(x => h2h.appendChild(li('', [['span', '', 'contre ' + x.name], ['b', '', `${x.w} V · ${x.l} D`]])));
+    // derniers matchs
+    const last = $('last'); last.textContent = '';
+    $('lastTitle').classList.toggle('hidden', !rows.length);
+    rows.slice(0, 5).forEach(x => {
+      const d = new Date(x.created_at);
+      last.appendChild(li('', [['span', '', `${String(x.winner).slice(0, 20)} a battu ${String(x.loser).slice(0, 20)}`], ['span', 'mute', d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })]]));
     });
   } catch (e) { $('boardSub').textContent = 'Classement indisponible pour le moment'; }
 }
+$('pseudo').addEventListener('change', loadBoard);
 loadBoard(); setInterval(loadBoard, 15000);
 }
 </script>
