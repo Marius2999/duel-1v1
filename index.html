@@ -68,6 +68,7 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
       </label>
       <button class="ghost" id="btnJoin">Rejoindre</button>
     </div>
+    <button class="ghost" id="btnSolo">Mode test : seul contre un robot</button>
     <div class="msg bad" id="menuMsg"></div>
     <p class="keys" style="margin:0">Se joue au clavier et à la souris : ZQSD ou flèches pour bouger, souris pour viser, clic ou espace pour tirer.</p>
   </div>
@@ -122,6 +123,7 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 let channel = null, role = null, code = null, myName = '', myKey = '';
 let phase = 'menu';            // menu | lobby | countdown | play | over
 let me, opp, bullets = [], lastShot = 0, lastSend = 0, countEnd = 0, result = '';
+let solo = false, bot = { dir: 1, turn: 0, next: 0 };
 let meReady = false, oppReady = false, flash = 0, oppFlash = 0, recorded = false;
 const keys = new Set(); let mouse = { x: W / 2, y: HT / 2, down: false };
 
@@ -183,7 +185,35 @@ function onPresence() {
   }
 }
 
+function enterSolo() {
+  const n = getName(); if (!n) return;
+  myName = n; role = 'host'; solo = true; $('menuMsg').textContent = '';
+  opp = { ...spawn('guest'), tx: 0, ty: 0, hp: MAXHP, name: 'Robot (test)' };
+  startRound();
+}
+
+function botUpdate(dt, now) {
+  if (now > bot.turn) { bot.dir = Math.random() < 0.5 ? -1 : 1; bot.turn = now + 900 + Math.random() * 1200; }
+  const ang = Math.atan2(me.y - opp.y, me.x - opp.x), d = Math.hypot(me.x - opp.x, me.y - opp.y);
+  const fwd = d > 300 ? 1 : d < 180 ? -1 : 0, sp = SPEED * 0.75 * dt;
+  let mx = Math.cos(ang) * fwd + Math.cos(ang + Math.PI / 2) * bot.dir;
+  let my = Math.sin(ang) * fwd + Math.sin(ang + Math.PI / 2) * bot.dir;
+  const l = Math.hypot(mx, my) || 1; mx = mx / l * sp; my = my / l * sp;
+  let moved = false;
+  if (!blocked(opp.x + mx, opp.y, R)) { opp.x += mx; moved = true; }
+  if (!blocked(opp.x, opp.y + my, R)) { opp.y += my; moved = true; }
+  if (!moved) bot.dir *= -1;
+  opp.tx = opp.x; opp.ty = opp.y; opp.a = ang;
+  if (now > bot.next) {
+    bot.next = now + 550 + Math.random() * 450;
+    const a = ang + (Math.random() - 0.5) * 0.25;
+    const b = { x: opp.x + Math.cos(a) * (R + 6), y: opp.y + Math.sin(a) * (R + 6), vx: Math.cos(a) * BSPEED, vy: Math.sin(a) * BSPEED, mine: false };
+    if (!blocked(b.x, b.y, BR)) bullets.push(b);
+  }
+}
+
 function startRound() {
+  bot.next = performance.now() + 3600;
   me = { ...spawn(role), hp: MAXHP };
   const o = spawn(role === 'host' ? 'guest' : 'host');
   Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP });
@@ -205,6 +235,7 @@ function onOppHp(hp) {
 function endRound(win) {
   phase = 'over'; result = win ? 'win' : 'lose';
   $('btnAgain').classList.remove('hidden'); $('btnAgain').textContent = 'Revanche';
+  if (solo) return;
   if (win && !recorded) {
     recorded = true;
     fetch(REST + '/duel_wins', { method: 'POST', headers: { ...H, Prefer: 'return=minimal' }, body: JSON.stringify({ winner: myName, loser: opp.name }) })
@@ -214,7 +245,7 @@ function endRound(win) {
 
 function leave() {
   if (channel) { try { channel.untrack(); sb.removeChannel(channel); } catch (e) {} }
-  channel = null; phase = 'menu'; opp = null; show('menu');
+  channel = null; solo = false; phase = 'menu'; opp = null; show('menu');
 }
 
 /* ---------- boucle de jeu ---------- */
@@ -244,14 +275,20 @@ function update(dt, now) {
       if (!blocked(b.x, b.y, BR)) { bullets.push({ ...b, mine: true }); send('shot', b); }
     }
   }
-  if (phase !== 'menu' && now - lastSend > 50) { lastSend = now; send('st', { x: Math.round(me.x), y: Math.round(me.y), a: +me.a.toFixed(2) }); }
+  if (solo && phase === 'play') botUpdate(dt, now);
+  if (!solo && phase !== 'menu' && now - lastSend > 50) { lastSend = now; send('st', { x: Math.round(me.x), y: Math.round(me.y), a: +me.a.toFixed(2) }); }
   const k = Math.min(1, dt * 14);
   opp.x += (opp.tx - opp.x) * k; opp.y += (opp.ty - opp.y) * k;
 
   for (const b of bullets) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (blocked(b.x, b.y, BR)) { b.dead = true; continue; }
-    if (b.mine) { if (Math.hypot(b.x - opp.x, b.y - opp.y) < R + BR) b.dead = true; }
+    if (b.mine) {
+      if (Math.hypot(b.x - opp.x, b.y - opp.y) < R + BR) {
+        b.dead = true;
+        if (solo && phase === 'play') { opp.hp--; oppFlash = 0.2; if (opp.hp <= 0) endRound(true); }
+      }
+    }
     else if (phase === 'play' && Math.hypot(b.x - me.x, b.y - me.y) < R + BR) {
       b.dead = true; me.hp--; flash = 0.25; send('hp', { hp: me.hp });
       if (me.hp <= 0) endRound(false);
@@ -295,7 +332,8 @@ function draw(now) {
     ctx.font = '72px Bungee, Impact, sans-serif'; ctx.fillStyle = result === 'win' ? COL_ME : COL_OPP;
     ctx.fillText(result === 'win' ? 'VICTOIRE' : 'DÉFAITE', W / 2, HT / 2 - 20);
     ctx.font = '600 18px Inter, sans-serif'; ctx.fillStyle = '#f3f0ff';
-    ctx.fillText(meReady ? (oppReady ? '' : 'En attente de la revanche de l’adversaire…') : (oppReady ? 'L’adversaire veut une revanche !' : 'Revanche ? Cliquez sur le bouton sous l’arène.'), W / 2, HT / 2 + 40);
+    if (solo) ctx.fillText('Mode test : rien n’est enregistré. « Revanche » pour rejouer.', W / 2, HT / 2 + 40);
+    else ctx.fillText(meReady ? (oppReady ? '' : 'En attente de la revanche de l’adversaire…') : (oppReady ? 'L’adversaire veut une revanche !' : 'Revanche ? Cliquez sur le bouton sous l’arène.'), W / 2, HT / 2 + 40);
   }
   ctx.textBaseline = 'alphabetic';
 }
@@ -328,9 +366,11 @@ $('btnCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(url); $('lobbyMsg').textContent = 'Lien copié : ' + url; }
   catch (e) { $('lobbyMsg').textContent = url; }
 });
+$('btnSolo').addEventListener('click', enterSolo);
 $('btnLeave1').addEventListener('click', leave);
 $('btnLeave2').addEventListener('click', leave);
 $('btnAgain').addEventListener('click', () => {
+  if (solo) { startRound(); return; }
   meReady = true; send('again', {}); $('btnAgain').textContent = 'En attente…'; tryRestart();
 });
 
