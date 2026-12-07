@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duel 1v1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ff,#140f2e);--panel:light-dark(#ffffff,#1f1844);--ink:light-dark(#1a1238,#f3f0ff);--mute:light-dark(#5d557f,#a9a1d1);--acc:#ffd31a;--acc-ink:#1a1238;--bad:#ff5d73;--good:#2fd48a;--line:light-dark(#ddd6ff,#342a6b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:Bungee,Impact,sans-serif;font-weight:400;line-height:1.05}
+button,input{font:inherit}
+button{min-height:44px;border:0;border-radius:12px;padding:0 20px;font-weight:800;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1280px;margin:0 auto;padding:clamp(20px,3vw,40px) max(3vw,16px);display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:24px}
+header{grid-column:1/-1}
+header h1{font-size:clamp(30px,5vw,48px);margin:0}
+header p{margin:6px 0 0;color:var(--mute)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(16px,2.5vw,28px)}
+.go{background:var(--acc);color:var(--acc-ink)}
+.ghost{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.field{display:flex;flex-direction:column;gap:6px;font-weight:600}
+.field input{min-height:50px;font-size:18px;padding:0 14px;border-radius:14px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.row .field{flex:1}
+.center{display:flex;flex-direction:column;gap:16px;max-width:520px;margin:0 auto;padding:20px 0}
+.code{font-family:Bungee,sans-serif;font-size:56px;letter-spacing:.12em;color:var(--acc);text-align:center;text-shadow:0 2px 0 var(--acc-ink)}
+.mute{color:var(--mute)}
+.msg{min-height:1.5em;font-weight:600;text-align:center}
+.bad{color:var(--bad)}
+.hidden{display:none!important}
+canvas{display:block;width:100%;height:auto;border-radius:14px;background:#140f2e;cursor:crosshair;touch-action:none}
+.bar{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.keys{color:var(--mute);font-size:14px}
+#board h2{font-size:24px;margin:0 0 4px}
+#board .sub{color:var(--mute);margin:0 0 14px;font-size:14px}
+ol.lb{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+ol.lb li{display:grid;grid-template-columns:2.2em minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--bg)}
+ol.lb li.me{outline:2px solid var(--acc)}
+ol.lb .rk{font-family:Bungee,sans-serif;color:var(--mute)}
+ol.lb li:nth-child(1) .rk{color:var(--acc)}
+ol.lb .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+ol.lb .tm{font-variant-numeric:tabular-nums;font-weight:800;white-space:nowrap}
+ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Duel 1v1</h1>
+  <p>Deux joueurs, deux ordinateurs, une arène. 5 points de vie chacun : le dernier debout gagne.</p>
+</header>
+
+<section class="card" id="game">
+  <div id="menu" class="center">
+    <label class="field">Votre pseudo
+      <input id="pseudo" maxlength="20" autocomplete="nickname" placeholder="ex. Arnaud">
+    </label>
+    <button class="go" id="btnCreate">Créer une partie</button>
+    <div class="mute" style="text-align:center">ou</div>
+    <div class="row">
+      <label class="field">Code de la partie
+        <input id="codeIn" maxlength="4" placeholder="ABCD" style="text-transform:uppercase;letter-spacing:.15em">
+      </label>
+      <button class="ghost" id="btnJoin">Rejoindre</button>
+    </div>
+    <div class="msg bad" id="menuMsg"></div>
+    <p class="keys" style="margin:0">Se joue au clavier et à la souris : ZQSD ou flèches pour bouger, souris pour viser, clic ou espace pour tirer.</p>
+  </div>
+
+  <div id="lobby" class="center hidden">
+    <h2 style="font-size:24px;margin:0;text-align:center">En attente de l’adversaire…</h2>
+    <div class="code" id="codeOut">----</div>
+    <p class="mute" style="text-align:center;margin:0">Donnez ce code à votre adversaire, ou envoyez-lui le lien.</p>
+    <button class="go" id="btnCopy">Copier le lien d’invitation</button>
+    <button class="ghost" id="btnLeave1">Annuler</button>
+    <div class="msg" id="lobbyMsg"></div>
+  </div>
+
+  <div id="arena" class="hidden">
+    <canvas id="cv" width="800" height="480"></canvas>
+    <div class="bar">
+      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · viser à la souris · clic ou espace pour tirer</span>
+      <span class="row">
+        <button class="go hidden" id="btnAgain">Revanche</button>
+        <button class="ghost" id="btnLeave2">Quitter</button>
+      </span>
+    </div>
+  </div>
+</section>
+
+<aside class="card" id="board">
+  <h2>Classement</h2>
+  <p class="sub" id="boardSub">Chargement…</p>
+  <ol class="lb" id="lb"></ol>
+</aside>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const SB_URL = 'https://rxhzchxjdasztorwpijm.supabase.co';
+const KEY = 'sb_publishable_McseSXTM8vYousZgfr0GCg_lGFvMlQ2';
+const REST = SB_URL + '/rest/v1';
+const H = { apikey: KEY, 'Content-Type': 'application/json' };
+const sb = window.supabase ? window.supabase.createClient(SB_URL, KEY) : null;
+
+/* ---------- arène ---------- */
+const W = 800, HT = 480, R = 16, SPEED = 230, BSPEED = 560, BR = 5, MAXHP = 5, COOLDOWN = 260;
+const WALLS = [
+  { x: 380, y: 50, w: 40, h: 130 }, { x: 380, y: 300, w: 40, h: 130 },
+  { x: 170, y: 120, w: 90, h: 26 }, { x: 540, y: 334, w: 90, h: 26 },
+  { x: 170, y: 334, w: 90, h: 26 }, { x: 540, y: 120, w: 90, h: 26 },
+];
+const COL_ME = '#ffd31a', COL_OPP = '#ff5d73';
+
+const cv = $('cv'), ctx = cv.getContext('2d');
+let channel = null, role = null, code = null, myName = '', myKey = '';
+let phase = 'menu';            // menu | lobby | countdown | play | over
+let me, opp, bullets = [], lastShot = 0, lastSend = 0, countEnd = 0, result = '';
+let meReady = false, oppReady = false, flash = 0, oppFlash = 0, recorded = false;
+const keys = new Set(); let mouse = { x: W / 2, y: HT / 2, down: false };
+
+const show = v => { for (const s of ['menu', 'lobby', 'arena']) $(s).classList.toggle('hidden', s !== v); };
+const spawn = r => r === 'host' ? { x: 70, y: HT / 2, a: 0 } : { x: W - 70, y: HT / 2, a: Math.PI };
+
+function circleRect(cx, cy, r, w) {
+  const nx = Math.max(w.x, Math.min(cx, w.x + w.w)), ny = Math.max(w.y, Math.min(cy, w.y + w.h));
+  return (cx - nx) ** 2 + (cy - ny) ** 2 < r * r;
+}
+const blocked = (x, y, r) => x < r || y < r || x > W - r || y > HT - r || WALLS.some(w => circleRect(x, y, r, w));
+
+/* ---------- réseau ---------- */
+const newCode = () => Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+const send = (event, payload) => channel && channel.send({ type: 'broadcast', event, payload });
+
+function getName() {
+  const p = $('pseudo').value.trim().slice(0, 20);
+  if (!p) { $('menuMsg').textContent = 'Entrez un pseudo pour jouer'; $('pseudo').focus(); return null; }
+  try { localStorage.setItem('cm-pseudo', p); } catch (e) {}
+  return p;
+}
+
+async function enter(c, r) {
+  if (!sb) { $('menuMsg').textContent = 'Connexion impossible (bloqueur de scripts ?)'; return; }
+  const n = getName(); if (!n) return;
+  myName = n; role = r; code = c; myKey = r + '-' + Math.random().toString(36).slice(2, 8);
+  $('menuMsg').textContent = '';
+  $('codeOut').textContent = code; $('lobbyMsg').textContent = '';
+  phase = 'lobby'; show('lobby');
+  if (role === 'guest') $('lobbyMsg').textContent = 'Connexion à la partie…';
+  channel = sb.channel('duel-' + code, { config: { broadcast: { self: false }, presence: { key: myKey } } });
+  channel
+    .on('broadcast', { event: 'st' }, ({ payload: p }) => { if (opp) { opp.tx = p.x; opp.ty = p.y; opp.a = p.a; } })
+    .on('broadcast', { event: 'shot' }, ({ payload: p }) => bullets.push({ ...p, mine: false }))
+    .on('broadcast', { event: 'hp' }, ({ payload: p }) => onOppHp(p.hp))
+    .on('broadcast', { event: 'again' }, () => { oppReady = true; tryRestart(); })
+    .on('presence', { event: 'sync' }, onPresence)
+    .subscribe(async s => {
+      if (s === 'SUBSCRIBED') await channel.track({ name: myName, role, t: Date.now() });
+      else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') { leave(); $('menuMsg').textContent = 'Connexion au serveur impossible, réessayez.'; }
+    });
+  if (role === 'guest') setTimeout(() => { if (phase === 'lobby' && role === 'guest') { leave(); $('menuMsg').textContent = 'Partie introuvable : vérifiez le code.'; } }, 6000);
+}
+
+function onPresence() {
+  const st = channel.presenceState();
+  const ps = Object.entries(st).map(([k, v]) => ({ k, ...v[0] })).sort((a, b) => a.t - b.t);
+  const mine = ps.findIndex(p => p.k === myKey);
+  if (mine >= 2) { leave(); $('menuMsg').textContent = 'Cette partie est déjà complète.'; return; }
+  const other = ps.slice(0, 2).find(p => p.k !== myKey);
+  if (other && (phase === 'lobby')) {
+    if (role === 'guest' && other.role !== 'host') return;
+    opp = { ...spawn(other.role), tx: 0, ty: 0, hp: MAXHP, name: String(other.name || 'Adversaire').slice(0, 20) };
+    startRound();
+  } else if (!other && phase !== 'lobby' && phase !== 'menu') {
+    if (role === 'host') { phase = 'lobby'; show('lobby'); $('lobbyMsg').textContent = 'L’adversaire est parti. En attente d’un nouveau joueur…'; }
+    else { leave(); $('menuMsg').textContent = 'L’adversaire a quitté la partie.'; }
+  }
+}
+
+function startRound() {
+  me = { ...spawn(role), hp: MAXHP };
+  const o = spawn(role === 'host' ? 'guest' : 'host');
+  Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP });
+  bullets = []; meReady = oppReady = false; recorded = false; result = '';
+  $('btnAgain').classList.add('hidden');
+  phase = 'countdown'; countEnd = performance.now() + 3000;
+  show('arena');
+}
+
+function tryRestart() { if (meReady && oppReady && phase === 'over') startRound(); }
+
+function onOppHp(hp) {
+  if (!opp) return;
+  if (hp < opp.hp) oppFlash = 0.2;
+  opp.hp = hp;
+  if (hp <= 0 && phase === 'play') endRound(true);
+}
+
+function endRound(win) {
+  phase = 'over'; result = win ? 'win' : 'lose';
+  $('btnAgain').classList.remove('hidden'); $('btnAgain').textContent = 'Revanche';
+  if (win && !recorded) {
+    recorded = true;
+    fetch(REST + '/duel_wins', { method: 'POST', headers: { ...H, Prefer: 'return=minimal' }, body: JSON.stringify({ winner: myName, loser: opp.name }) })
+      .then(loadBoard, loadBoard);
+  } else setTimeout(loadBoard, 1500);
+}
+
+function leave() {
+  if (channel) { try { channel.untrack(); sb.removeChannel(channel); } catch (e) {} }
+  channel = null; phase = 'menu'; opp = null; show('menu');
+}
+
+/* ---------- boucle de jeu ---------- */
+let prev = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  if (phase === 'countdown' && now >= countEnd) phase = 'play';
+  if (me && opp) update(dt, now);
+  if (!$('arena').classList.contains('hidden')) draw(now);
+  requestAnimationFrame(loop);
+}
+
+function update(dt, now) {
+  if (phase === 'play') {
+    let dx = 0, dy = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+    const l = Math.hypot(dx, dy) || 1, sx = dx / l * SPEED * dt, sy = dy / l * SPEED * dt;
+    if (!blocked(me.x + sx, me.y, R)) me.x += sx;
+    if (!blocked(me.x, me.y + sy, R)) me.y += sy;
+    me.a = Math.atan2(mouse.y - me.y, mouse.x - me.x);
+    if ((mouse.down || keys.has('Space')) && now - lastShot > COOLDOWN) {
+      lastShot = now;
+      const b = { x: me.x + Math.cos(me.a) * (R + 6), y: me.y + Math.sin(me.a) * (R + 6), vx: Math.cos(me.a) * BSPEED, vy: Math.sin(me.a) * BSPEED };
+      if (!blocked(b.x, b.y, BR)) { bullets.push({ ...b, mine: true }); send('shot', b); }
+    }
+  }
+  if (phase !== 'menu' && now - lastSend > 50) { lastSend = now; send('st', { x: Math.round(me.x), y: Math.round(me.y), a: +me.a.toFixed(2) }); }
+  const k = Math.min(1, dt * 14);
+  opp.x += (opp.tx - opp.x) * k; opp.y += (opp.ty - opp.y) * k;
+
+  for (const b of bullets) {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (blocked(b.x, b.y, BR)) { b.dead = true; continue; }
+    if (b.mine) { if (Math.hypot(b.x - opp.x, b.y - opp.y) < R + BR) b.dead = true; }
+    else if (phase === 'play' && Math.hypot(b.x - me.x, b.y - me.y) < R + BR) {
+      b.dead = true; me.hp--; flash = 0.25; send('hp', { hp: me.hp });
+      if (me.hp <= 0) endRound(false);
+    }
+  }
+  bullets = bullets.filter(b => !b.dead);
+  flash = Math.max(0, flash - dt); oppFlash = Math.max(0, oppFlash - dt);
+}
+
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function drawPlayer(p, col, name, hp, hit) {
+  ctx.save(); ctx.translate(p.x, p.y);
+  ctx.rotate(p.a); ctx.fillStyle = '#f3f0ff'; ctx.fillRect(R - 4, -4, 16, 8); ctx.rotate(-p.a);
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = hit > 0 ? '#ffffff' : col; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#140f2e'; ctx.stroke();
+  ctx.font = '600 13px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#f3f0ff';
+  ctx.fillText(name, 0, -R - 16);
+  for (let i = 0; i < MAXHP; i++) { ctx.fillStyle = i < hp ? col : '#342a6b'; ctx.fillRect(-MAXHP * 6 + i * 12 + 1, -R - 11, 10, 5); }
+  ctx.restore();
+}
+
+function draw(now) {
+  ctx.fillStyle = '#140f2e'; ctx.fillRect(0, 0, W, HT);
+  ctx.strokeStyle = '#1f1844'; ctx.lineWidth = 1;
+  for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HT); ctx.stroke(); }
+  for (let y = 40; y < HT; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  ctx.fillStyle = '#342a6b'; for (const w of WALLS) { rr(w.x, w.y, w.w, w.h, 6); ctx.fill(); }
+  for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, BR, 0, Math.PI * 2); ctx.fillStyle = b.mine ? COL_ME : COL_OPP; ctx.fill(); }
+  if (opp) drawPlayer(opp, COL_OPP, opp.name, opp.hp, oppFlash);
+  if (me) drawPlayer(me, COL_ME, myName + ' (vous)', me.hp, flash);
+  if (flash > 0) { ctx.fillStyle = `rgba(255,93,115,${flash})`; ctx.fillRect(0, 0, W, HT); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (phase === 'countdown') {
+    const n = Math.ceil((countEnd - now) / 1000);
+    ctx.fillStyle = 'rgba(20,15,46,.55)'; ctx.fillRect(0, 0, W, HT);
+    ctx.font = '96px Bungee, Impact, sans-serif'; ctx.fillStyle = COL_ME; ctx.fillText(n > 0 ? n : 'GO', W / 2, HT / 2 - 10);
+    ctx.font = '600 18px Inter, sans-serif'; ctx.fillStyle = '#f3f0ff'; ctx.fillText(`${myName}  contre  ${opp ? opp.name : ''}`, W / 2, HT / 2 + 60);
+  }
+  if (phase === 'over') {
+    ctx.fillStyle = 'rgba(20,15,46,.7)'; ctx.fillRect(0, 0, W, HT);
+    ctx.font = '72px Bungee, Impact, sans-serif'; ctx.fillStyle = result === 'win' ? COL_ME : COL_OPP;
+    ctx.fillText(result === 'win' ? 'VICTOIRE' : 'DÉFAITE', W / 2, HT / 2 - 20);
+    ctx.font = '600 18px Inter, sans-serif'; ctx.fillStyle = '#f3f0ff';
+    ctx.fillText(meReady ? (oppReady ? '' : 'En attente de la revanche de l’adversaire…') : (oppReady ? 'L’adversaire veut une revanche !' : 'Revanche ? Cliquez sur le bouton sous l’arène.'), W / 2, HT / 2 + 40);
+  }
+  ctx.textBaseline = 'alphabetic';
+}
+requestAnimationFrame(loop);
+
+/* ---------- entrées ---------- */
+const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+addEventListener('keydown', e => {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  keys.add(e.code);
+  if ((phase === 'play' || phase === 'countdown') && GAME_KEYS.includes(e.code)) e.preventDefault();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); mouse.down = false; });
+function toCanvas(e) { const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * W / r.width; mouse.y = (e.clientY - r.top) * HT / r.height; }
+cv.addEventListener('pointermove', toCanvas);
+cv.addEventListener('pointerdown', e => { toCanvas(e); mouse.down = true; e.preventDefault(); });
+addEventListener('pointerup', () => mouse.down = false);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+$('btnCreate').addEventListener('click', () => enter(newCode(), 'host'));
+$('btnJoin').addEventListener('click', () => {
+  const c = $('codeIn').value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(c)) { $('menuMsg').textContent = 'Le code fait 4 caractères.'; return; }
+  enter(c, 'guest');
+});
+$('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
+$('btnCopy').addEventListener('click', async () => {
+  const url = location.origin + location.pathname + '?partie=' + code;
+  try { await navigator.clipboard.writeText(url); $('lobbyMsg').textContent = 'Lien copié : ' + url; }
+  catch (e) { $('lobbyMsg').textContent = url; }
+});
+$('btnLeave1').addEventListener('click', leave);
+$('btnLeave2').addEventListener('click', leave);
+$('btnAgain').addEventListener('click', () => {
+  meReady = true; send('again', {}); $('btnAgain').textContent = 'En attente…'; tryRestart();
+});
+
+try { const p = localStorage.getItem('cm-pseudo'); if (p) $('pseudo').value = p; } catch (e) {}
+const inv = new URLSearchParams(location.search).get('partie');
+if (inv) { $('codeIn').value = inv.toUpperCase().slice(0, 4); $('menuMsg').textContent = ''; $('btnJoin').focus(); }
+
+/* ---------- classement ---------- */
+async function loadBoard() {
+  try {
+    const r = await fetch(REST + '/duel_board?select=name,wins,losses&order=wins.desc,losses.asc&limit=50', { headers: H });
+    if (!r.ok) throw new Error(r.status);
+    const list = await r.json(); const lb = $('lb'); lb.textContent = '';
+    if (!list.length) { $('boardSub').textContent = 'Aucune partie jouée : à vous de commencer !'; return; }
+    $('boardSub').textContent = `${list.length} joueur${list.length > 1 ? 's' : ''} · victoires / défaites · en direct`;
+    const meId = ($('pseudo').value || myName).trim().toLowerCase();
+    list.forEach((x, i) => {
+      const li = document.createElement('li'); if (String(x.name).toLowerCase() === meId) li.className = 'me';
+      const rk = document.createElement('span'); rk.className = 'rk'; rk.textContent = i + 1;
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = String(x.name).slice(0, 20);
+      const tm = document.createElement('span'); tm.className = 'tm'; tm.textContent = x.wins + ' V';
+      const sm = document.createElement('small'); sm.textContent = x.losses + ' D'; tm.appendChild(sm);
+      li.append(rk, nm, tm); lb.appendChild(li);
+    });
+  } catch (e) { $('boardSub').textContent = 'Classement indisponible pour le moment'; }
+}
+loadBoard(); setInterval(loadBoard, 15000);
+}
+</script>
+</body>
+</html>
