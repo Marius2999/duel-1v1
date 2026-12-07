@@ -112,11 +112,29 @@ const sb = window.supabase ? window.supabase.createClient(SB_URL, KEY) : null;
 
 /* ---------- arène ---------- */
 const W = 800, HT = 480, R = 16, SPEED = 230, BSPEED = 560, BR = 5, MAXHP = 5, COOLDOWN = 260;
-const WALLS = [
-  { x: 380, y: 50, w: 40, h: 130 }, { x: 380, y: 300, w: 40, h: 130 },
-  { x: 170, y: 120, w: 90, h: 26 }, { x: 540, y: 334, w: 90, h: 26 },
-  { x: 170, y: 334, w: 90, h: 26 }, { x: 540, y: 120, w: 90, h: 26 },
-];
+let WALLS = [];
+let round = 0;
+function rng(seed) {   // générateur pseudo-aléatoire déterministe : même graine = même carte chez les deux joueurs
+  let h = 1779033703;
+  for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 3432918353), h = h << 13 | h >>> 19;
+  return () => { h = Math.imul(h ^ h >>> 16, 2246822507); h = Math.imul(h ^ h >>> 13, 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+}
+function makeMap(seed) {
+  const r = rng(seed), half = [], n = 3 + Math.floor(r() * 2);
+  const hit = (a, b, m) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+  for (let tries = 0; half.length < n && tries < 200; tries++) {
+    const vert = r() < 0.5;
+    const w = vert ? 26 + Math.floor(r() * 16) : 60 + Math.floor(r() * 70);
+    const h = vert ? 70 + Math.floor(r() * 80) : 24 + Math.floor(r() * 10);
+    const x = 140 + Math.floor(r() * (390 - 140 - w)), y = 30 + Math.floor(r() * (HT - 60 - h));
+    const c = { x, y, w, h };
+    if (half.some(o => hit(c, o, 50))) continue;
+    half.push(c);
+  }
+  const walls = [];
+  for (const c of half) walls.push(c, { x: W - c.x - c.w, y: HT - c.y - c.h, w: c.w, h: c.h }); // symétrie centrale : carte équitable
+  return walls;
+}
 const COL_ME = '#ffd31a', COL_OPP = '#ff5d73';
 
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -150,7 +168,7 @@ function getName() {
 async function enter(c, r) {
   if (!sb) { $('menuMsg').textContent = 'Connexion impossible (bloqueur de scripts ?)'; return; }
   const n = getName(); if (!n) return;
-  myName = n; role = r; code = c; myKey = r + '-' + Math.random().toString(36).slice(2, 8);
+  round = 0; myName = n; role = r; code = c; myKey = r + '-' + Math.random().toString(36).slice(2, 8);
   $('menuMsg').textContent = '';
   $('codeOut').textContent = code; $('lobbyMsg').textContent = '';
   phase = 'lobby'; show('lobby');
@@ -180,14 +198,14 @@ function onPresence() {
     opp = { ...spawn(other.role), tx: 0, ty: 0, hp: MAXHP, name: String(other.name || 'Adversaire').slice(0, 20) };
     startRound();
   } else if (!other && phase !== 'lobby' && phase !== 'menu') {
-    if (role === 'host') { phase = 'lobby'; show('lobby'); $('lobbyMsg').textContent = 'L’adversaire est parti. En attente d’un nouveau joueur…'; }
+    if (role === 'host') { round = 0; phase = 'lobby'; show('lobby'); $('lobbyMsg').textContent = 'L’adversaire est parti. En attente d’un nouveau joueur…'; }
     else { leave(); $('menuMsg').textContent = 'L’adversaire a quitté la partie.'; }
   }
 }
 
 function enterSolo() {
   const n = getName(); if (!n) return;
-  myName = n; role = 'host'; solo = true; $('menuMsg').textContent = '';
+  round = 0; myName = n; role = 'host'; solo = true; $('menuMsg').textContent = '';
   opp = { ...spawn('guest'), tx: 0, ty: 0, hp: MAXHP, name: 'Robot (test)' };
   startRound();
 }
@@ -213,6 +231,8 @@ function botUpdate(dt, now) {
 }
 
 function startRound() {
+  round++;
+  WALLS = makeMap(solo ? Math.random() : code + '-' + round);
   bot.next = performance.now() + 3600;
   me = { ...spawn(role), hp: MAXHP };
   const o = spawn(role === 'host' ? 'guest' : 'host');
