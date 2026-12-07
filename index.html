@@ -95,7 +95,7 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
     </div>
     <button class="ghost" id="btnSolo">Mode test : seul contre un robot</button>
     <div class="msg bad" id="menuMsg"></div>
-    <p class="keys" style="margin:0">Se joue au clavier et à la souris : ZQSD ou flèches pour bouger, souris pour viser, clic ou espace pour tirer.</p>
+    <p class="keys" style="margin:0">Se joue au clavier et à la souris : ZQSD ou flèches pour bouger, souris pour viser, clic ou espace pour tirer, Maj pour faire un dash.</p>
   </div>
 
   <div id="lobby" class="center hidden">
@@ -111,7 +111,7 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
     <div class="score" id="score"><span id="scMe" style="color:#d4a800"></span><span class="big" id="scNum">0 – 0</span><span id="scOpp" style="color:var(--bad)"></span></div>
     <canvas id="cv" width="800" height="480"></canvas>
     <div class="bar">
-      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · souris pour viser · clic/espace pour tirer · E pour narguer · premier à 3 manches · <b style="color:var(--good)">éclair vert</b> = boost de vitesse</span>
+      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · souris pour viser · clic/espace pour tirer · Maj pour dash (esquive les balles) · E pour narguer · premier à 3 manches · <b style="color:#b0733c">caisses</b> = destructibles · <b style="color:var(--good)">éclair vert</b> = boost de vitesse</span>
       <span class="row">
         <button class="go hidden" id="btnAgain">Revanche</button>
         <button class="ghost" id="btnLeave2">Quitter</button>
@@ -171,11 +171,16 @@ function makeMap(seed) {
     if (half.some(o => hit(c, o, 50))) continue;
     half.push(c);
   }
+  half.forEach(c => c.br = r() < 0.4);                 // certains murs sont des caisses destructibles
+  if (half.length && !half.some(c => c.br)) half[Math.floor(r() * half.length)].br = true;
   const walls = [];
-  for (const c of half) walls.push(c, { x: W - c.x - c.w, y: HT - c.y - c.h, w: c.w, h: c.h }); // symétrie centrale : carte équitable
+  for (const c of half) walls.push(c, { x: W - c.x - c.w, y: HT - c.y - c.h, w: c.w, h: c.h, br: c.br }); // symétrie centrale : carte équitable
+  walls.forEach((w, i) => { w.id = i; w.hp = w.br ? WALL_HP : Infinity; w.dead = false; w.hitT = 0; });
   return walls;
 }
 const COL_ME = '#ffd31a', COL_OPP = '#ff5d73', COL_BOOST = '#2fd48a';
+const WALL_HP = 4, DASH_DIST = 130, DASH_MS = 140, DASH_CD = 2000;
+let particles = [], lastDash = -1e9;
 const BOOST_MULT = 1.6, BOOST_MS = 5000, BOOST_LIFE = 8000, TAUNT = 'Beya t’es nul', TAUNT_MS = 2200;
 let boosts = [], lastTaunt = 0;
 const WIN_ROUNDS = 3; let myWins = 0, oppWins = 0, nextRoundAt = 0;
@@ -199,7 +204,25 @@ function circleRect(cx, cy, r, w) {
   const nx = Math.max(w.x, Math.min(cx, w.x + w.w)), ny = Math.max(w.y, Math.min(cy, w.y + w.h));
   return (cx - nx) ** 2 + (cy - ny) ** 2 < r * r;
 }
-const blocked = (x, y, r) => x < r || y < r || x > W - r || y > HT - r || WALLS.some(w => circleRect(x, y, r, w));
+const wallAt = (x, y, r) => WALLS.find(w => !w.dead && circleRect(x, y, r, w));
+const blocked = (x, y, r) => x < r || y < r || x > W - r || y > HT - r || !!wallAt(x, y, r);
+function damageWall(w) {
+  if (!w || w.dead || !w.br) return;
+  w.hp--; w.hitT = performance.now();
+  if (w.hp <= 0) {
+    w.dead = true;
+    for (let i = 0; i < 18; i++) particles.push({ x: w.x + Math.random() * w.w, y: w.y + Math.random() * w.h, vx: (Math.random() - 0.5) * 260, vy: (Math.random() - 0.5) * 260, life: 0.6 + Math.random() * 0.4 });
+  }
+}
+// déplacement par petits pas pour ne jamais traverser un mur (utile pour le dash)
+function moveBy(p, dx, dy) {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6)), sx = dx / n, sy = dy / n; let moved = false;
+  for (let i = 0; i < n; i++) {
+    if (!blocked(p.x + sx, p.y, R)) { p.x += sx; moved = true; }
+    if (!blocked(p.x, p.y + sy, R)) { p.y += sy; moved = true; }
+  }
+  return moved;
+}
 
 /* ---------- réseau ---------- */
 const newCode = () => Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
@@ -226,6 +249,8 @@ async function enter(c, r) {
     .on('broadcast', { event: 'shot' }, ({ payload: p }) => bullets.push({ ...p, mine: false }))
     .on('broadcast', { event: 'hp' }, ({ payload: p }) => onOppHp(p.hp))
     .on('broadcast', { event: 'pick' }, ({ payload: p }) => { const b = boosts.find(x => x.id === p.id); if (b) b.taken = true; if (opp) opp.boostUntil = performance.now() + BOOST_MS; })
+    .on('broadcast', { event: 'dash' }, () => { if (opp) opp.dashUntil = performance.now() + DASH_MS; })
+    .on('broadcast', { event: 'wall' }, ({ payload: p }) => damageWall(WALLS[p.id]))
     .on('broadcast', { event: 'taunt' }, () => { if (opp) opp.tauntUntil = performance.now() + TAUNT_MS; })
     .on('broadcast', { event: 'again' }, () => { oppReady = true; tryRestart(); })
     .on('presence', { event: 'sync' }, onPresence)
@@ -266,10 +291,12 @@ function botUpdate(dt, now) {
   let mx = Math.cos(ang) * fwd + Math.cos(ang + Math.PI / 2) * bot.dir;
   let my = Math.sin(ang) * fwd + Math.sin(ang + Math.PI / 2) * bot.dir;
   const l = Math.hypot(mx, my) || 1; mx = mx / l * sp; my = my / l * sp;
-  let moved = false;
-  if (!blocked(opp.x + mx, opp.y, R)) { opp.x += mx; moved = true; }
-  if (!blocked(opp.x, opp.y + my, R)) { opp.y += my; moved = true; }
-  if (!moved) bot.dir *= -1;
+  if (now > bot.nextDash) {
+    bot.nextDash = now + 3000 + Math.random() * 3000; opp.dashUntil = now + DASH_MS;
+    const a = ang + Math.PI / 2 * bot.dir, v = DASH_DIST / (DASH_MS / 1000); opp.dvx = Math.cos(a) * v; opp.dvy = Math.sin(a) * v;
+  }
+  if (now < opp.dashUntil) moveBy(opp, opp.dvx * dt, opp.dvy * dt);
+  else if (!moveBy(opp, mx, my)) bot.dir *= -1;
   opp.tx = opp.x; opp.ty = opp.y; opp.a = ang;
   if (now > bot.next) {
     bot.next = now + 550 + Math.random() * 450;
@@ -297,9 +324,10 @@ function startRound() {
   WALLS = makeMap(seed);
   boosts = makeBoosts(seed);
   bot.next = performance.now() + 3600;
-  me = { ...spawn(role), hp: MAXHP, boostUntil: 0, tauntUntil: 0, hat: myHat };
+  me = { ...spawn(role), hp: MAXHP, boostUntil: 0, tauntUntil: 0, dashUntil: 0, trail: [], hat: myHat };
+  particles = []; lastDash = -1e9; bot.nextDash = performance.now() + 5000;
   const o = spawn(role === 'host' ? 'guest' : 'host');
-  Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP, boostUntil: 0, tauntUntil: 0 });
+  Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP, boostUntil: 0, tauntUntil: 0, dashUntil: 0, trail: [] });
   bullets = []; result = '';
   phase = 'countdown'; countEnd = performance.now() + 3000;
   show('arena');
@@ -352,10 +380,17 @@ function update(dt, now) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
-    const spd = SPEED * (now < me.boostUntil ? BOOST_MULT : 1), l = Math.hypot(dx, dy) || 1, sx = dx / l * spd * dt, sy = dy / l * spd * dt;
-    if (!blocked(me.x + sx, me.y, R)) me.x += sx;
-    if (!blocked(me.x, me.y + sy, R)) me.y += sy;
     me.a = Math.atan2(mouse.y - me.y, mouse.x - me.x);
+    if ((keys.has('ShiftLeft') || keys.has('ShiftRight')) && now - lastDash > DASH_CD) {
+      lastDash = now; me.dashUntil = now + DASH_MS;
+      const a = dx || dy ? Math.atan2(dy, dx) : me.a, v = DASH_DIST / (DASH_MS / 1000);
+      me.dvx = Math.cos(a) * v; me.dvy = Math.sin(a) * v; send('dash', {});
+    }
+    if (now < me.dashUntil) moveBy(me, me.dvx * dt, me.dvy * dt);
+    else {
+      const spd = SPEED * (now < me.boostUntil ? BOOST_MULT : 1), l = Math.hypot(dx, dy) || 1;
+      moveBy(me, dx / l * spd * dt, dy / l * spd * dt);
+    }
     if ((mouse.down || keys.has('Space')) && now - lastShot > COOLDOWN) {
       lastShot = now;
       const b = { x: me.x + Math.cos(me.a) * (R + 6), y: me.y + Math.sin(me.a) * (R + 6), vx: Math.cos(me.a) * BSPEED, vy: Math.sin(me.a) * BSPEED };
@@ -369,19 +404,31 @@ function update(dt, now) {
     else if (solo && Math.hypot(opp.x - b.x, opp.y - b.y) < R + 12) { b.taken = true; opp.boostUntil = now + BOOST_MS; }
   }
   if (!solo && phase !== 'menu' && now - lastSend > 50) { lastSend = now; send('st', { x: Math.round(me.x), y: Math.round(me.y), a: +me.a.toFixed(2) }); }
-  const k = Math.min(1, dt * 14);
+  const k = Math.min(1, dt * (now < opp.dashUntil + 100 ? 40 : 14));
   opp.x += (opp.tx - opp.x) * k; opp.y += (opp.ty - opp.y) * k;
+  for (const p of [me, opp]) {
+    if (!p.trail) p.trail = [];
+    if (now < p.dashUntil + 60) p.trail.push({ x: p.x, y: p.y, t: now });
+    p.trail = p.trail.filter(q => now - q.t < 220);
+  }
+  for (const q of particles) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.92; q.vy *= 0.92; q.life -= dt; }
+  particles = particles.filter(q => q.life > 0);
 
   for (const b of bullets) {
     b.x += b.vx * dt; b.y += b.vy * dt;
-    if (blocked(b.x, b.y, BR)) { b.dead = true; continue; }
+    const edge = b.x < BR || b.y < BR || b.x > W - BR || b.y > HT - BR, w = edge ? null : wallAt(b.x, b.y, BR);
+    if (edge || w) {
+      b.dead = true;
+      if (w && w.br && (b.mine || solo)) { damageWall(w); if (b.mine && !solo) send('wall', { id: w.id }); }
+      continue;
+    }
     if (b.mine) {
-      if (Math.hypot(b.x - opp.x, b.y - opp.y) < R + BR) {
+      if (Math.hypot(b.x - opp.x, b.y - opp.y) < R + BR && !(solo && now < opp.dashUntil)) {
         b.dead = true;
         if (solo && phase === 'play') { opp.hp--; oppFlash = 0.2; if (opp.hp <= 0) endRound(true); }
       }
     }
-    else if (phase === 'play' && Math.hypot(b.x - me.x, b.y - me.y) < R + BR) {
+    else if (phase === 'play' && now >= me.dashUntil && Math.hypot(b.x - me.x, b.y - me.y) < R + BR) {
       b.dead = true; me.hp--; flash = 0.25; send('hp', { hp: me.hp });
       if (me.hp <= 0) endRound(false);
     }
@@ -435,7 +482,26 @@ function draw(now) {
   ctx.strokeStyle = '#1f1844'; ctx.lineWidth = 1;
   for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HT); ctx.stroke(); }
   for (let y = 40; y < HT; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  ctx.fillStyle = '#342a6b'; for (const w of WALLS) { rr(w.x, w.y, w.w, w.h, 6); ctx.fill(); }
+  for (const w of WALLS) {
+    if (w.dead) continue;
+    if (!w.br) { ctx.fillStyle = '#342a6b'; rr(w.x, w.y, w.w, w.h, 6); ctx.fill(); continue; }
+    const flashHit = now - w.hitT < 90;
+    ctx.fillStyle = flashHit ? '#e0a56a' : '#9a6535'; rr(w.x, w.y, w.w, w.h, 4); ctx.fill();
+    ctx.save(); ctx.beginPath(); ctx.rect(w.x, w.y, w.w, w.h); ctx.clip();
+    ctx.strokeStyle = '#c98f55'; ctx.lineWidth = 2; ctx.strokeRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
+    ctx.beginPath(); ctx.moveTo(w.x + 3, w.y + 3); ctx.lineTo(w.x + w.w - 3, w.y + w.h - 3); ctx.moveTo(w.x + w.w - 3, w.y + 3); ctx.lineTo(w.x + 3, w.y + w.h - 3); ctx.stroke();
+    ctx.strokeStyle = '#2a1a0c'; ctx.lineWidth = 2;
+    const cracks = WALL_HP - w.hp, cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+    for (let i = 0; i < cracks; i++) { const a = i * 2.1 + 0.6; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 9); ctx.lineTo(cx + Math.cos(a + 0.4) * 26, cy + Math.sin(a + 0.4) * 18); ctx.stroke(); }
+    ctx.restore();
+  }
+  for (const q of particles) { ctx.globalAlpha = Math.min(1, q.life * 2); ctx.fillStyle = '#c98f55'; ctx.fillRect(q.x - 3, q.y - 3, 6, 6); }
+  ctx.globalAlpha = 1;
+  for (const [p, col] of [[me, COL_ME], [opp, COL_OPP]]) {
+    if (!p || !p.trail) continue;
+    for (const q of p.trail) { ctx.globalAlpha = 0.35 * (1 - (now - q.t) / 220); ctx.beginPath(); ctx.arc(q.x, q.y, R, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill(); }
+    ctx.globalAlpha = 1;
+  }
   for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, BR, 0, Math.PI * 2); ctx.fillStyle = b.mine ? COL_ME : COL_OPP; ctx.fill(); }
   for (const b of boosts) {
     if (b.taken || phase !== 'play' || now < countEnd + b.t || now > countEnd + b.t + BOOST_LIFE) continue;
@@ -448,6 +514,11 @@ function draw(now) {
   }
   if (opp) drawPlayer(opp, COL_OPP, opp.name, opp.hp, oppFlash, now);
   if (me) drawPlayer(me, COL_ME, myName + ' (vous)', me.hp, flash, now);
+  if (me && (phase === 'play' || phase === 'countdown')) {   // jauge du dash sous votre personnage
+    const f = Math.min(1, (now - lastDash) / DASH_CD);
+    ctx.fillStyle = 'rgba(243,240,255,.18)'; ctx.fillRect(me.x - 15, me.y + R + 6, 30, 4);
+    ctx.fillStyle = f >= 1 ? '#f3f0ff' : 'rgba(243,240,255,.55)'; ctx.fillRect(me.x - 15, me.y + R + 6, 30 * f, 4);
+  }
   if (flash > 0) { ctx.fillStyle = `rgba(255,93,115,${flash})`; ctx.fillRect(0, 0, W, HT); }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   if (phase === 'roundover') {
