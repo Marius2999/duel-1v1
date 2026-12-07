@@ -85,7 +85,7 @@ ol.lb .tm small{font-weight:400;color:var(--mute);margin-left:6px}
   <div id="arena" class="hidden">
     <canvas id="cv" width="800" height="480"></canvas>
     <div class="bar">
-      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · viser à la souris · clic ou espace pour tirer</span>
+      <span class="keys">Vous êtes <b style="color:var(--acc)">jaune</b> · ZQSD/flèches · souris pour viser · clic/espace pour tirer · E pour narguer · <b style="color:var(--good)">éclair vert</b> = boost de vitesse</span>
       <span class="row">
         <button class="go hidden" id="btnAgain">Revanche</button>
         <button class="ghost" id="btnLeave2">Quitter</button>
@@ -119,6 +119,16 @@ function rng(seed) {   // générateur pseudo-aléatoire déterministe : même g
   for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 3432918353), h = h << 13 | h >>> 19;
   return () => { h = Math.imul(h ^ h >>> 16, 2246822507); h = Math.imul(h ^ h >>> 13, 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
 }
+function makeBoosts(seed) {   // apparitions des boosts : calculées pareil chez les deux joueurs
+  const r = rng(seed + '-boost'), list = []; let t = 4000 + r() * 4000;
+  for (let i = 0; i < 12; i++) {
+    let x, y, k = 0;
+    do { x = 120 + r() * (W - 240); y = 40 + r() * (HT - 80); k++; } while (blocked(x, y, 18) && k < 50);
+    list.push({ id: i, t, x, y, taken: false });
+    t += 9000 + r() * 7000;
+  }
+  return list;
+}
 function makeMap(seed) {
   const r = rng(seed), half = [], n = 3 + Math.floor(r() * 2);
   const hit = (a, b, m) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
@@ -135,7 +145,9 @@ function makeMap(seed) {
   for (const c of half) walls.push(c, { x: W - c.x - c.w, y: HT - c.y - c.h, w: c.w, h: c.h }); // symétrie centrale : carte équitable
   return walls;
 }
-const COL_ME = '#ffd31a', COL_OPP = '#ff5d73';
+const COL_ME = '#ffd31a', COL_OPP = '#ff5d73', COL_BOOST = '#2fd48a';
+const BOOST_MULT = 1.6, BOOST_MS = 5000, BOOST_LIFE = 8000, TAUNT = 'Beya t’es nul', TAUNT_MS = 2200;
+let boosts = [], lastTaunt = 0;
 
 const cv = $('cv'), ctx = cv.getContext('2d');
 let channel = null, role = null, code = null, myName = '', myKey = '';
@@ -178,6 +190,8 @@ async function enter(c, r) {
     .on('broadcast', { event: 'st' }, ({ payload: p }) => { if (opp) { opp.tx = p.x; opp.ty = p.y; opp.a = p.a; } })
     .on('broadcast', { event: 'shot' }, ({ payload: p }) => bullets.push({ ...p, mine: false }))
     .on('broadcast', { event: 'hp' }, ({ payload: p }) => onOppHp(p.hp))
+    .on('broadcast', { event: 'pick' }, ({ payload: p }) => { const b = boosts.find(x => x.id === p.id); if (b) b.taken = true; if (opp) opp.boostUntil = performance.now() + BOOST_MS; })
+    .on('broadcast', { event: 'taunt' }, () => { if (opp) opp.tauntUntil = performance.now() + TAUNT_MS; })
     .on('broadcast', { event: 'again' }, () => { oppReady = true; tryRestart(); })
     .on('presence', { event: 'sync' }, onPresence)
     .subscribe(async s => {
@@ -213,7 +227,7 @@ function enterSolo() {
 function botUpdate(dt, now) {
   if (now > bot.turn) { bot.dir = Math.random() < 0.5 ? -1 : 1; bot.turn = now + 900 + Math.random() * 1200; }
   const ang = Math.atan2(me.y - opp.y, me.x - opp.x), d = Math.hypot(me.x - opp.x, me.y - opp.y);
-  const fwd = d > 300 ? 1 : d < 180 ? -1 : 0, sp = SPEED * 0.75 * dt;
+  const fwd = d > 300 ? 1 : d < 180 ? -1 : 0, sp = SPEED * 0.75 * (now < opp.boostUntil ? BOOST_MULT : 1) * dt;
   let mx = Math.cos(ang) * fwd + Math.cos(ang + Math.PI / 2) * bot.dir;
   let my = Math.sin(ang) * fwd + Math.sin(ang + Math.PI / 2) * bot.dir;
   const l = Math.hypot(mx, my) || 1; mx = mx / l * sp; my = my / l * sp;
@@ -232,11 +246,13 @@ function botUpdate(dt, now) {
 
 function startRound() {
   round++;
-  WALLS = makeMap(solo ? Math.random() : code + '-' + round);
+  const seed = solo ? String(Math.random()) : code + '-' + round;
+  WALLS = makeMap(seed);
+  boosts = makeBoosts(seed);
   bot.next = performance.now() + 3600;
-  me = { ...spawn(role), hp: MAXHP };
+  me = { ...spawn(role), hp: MAXHP, boostUntil: 0, tauntUntil: 0 };
   const o = spawn(role === 'host' ? 'guest' : 'host');
-  Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP });
+  Object.assign(opp, o, { tx: o.x, ty: o.y, hp: MAXHP, boostUntil: 0, tauntUntil: 0 });
   bullets = []; meReady = oppReady = false; recorded = false; result = '';
   $('btnAgain').classList.add('hidden');
   phase = 'countdown'; countEnd = performance.now() + 3000;
@@ -285,7 +301,7 @@ function update(dt, now) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
-    const l = Math.hypot(dx, dy) || 1, sx = dx / l * SPEED * dt, sy = dy / l * SPEED * dt;
+    const spd = SPEED * (now < me.boostUntil ? BOOST_MULT : 1), l = Math.hypot(dx, dy) || 1, sx = dx / l * spd * dt, sy = dy / l * spd * dt;
     if (!blocked(me.x + sx, me.y, R)) me.x += sx;
     if (!blocked(me.x, me.y + sy, R)) me.y += sy;
     me.a = Math.atan2(mouse.y - me.y, mouse.x - me.x);
@@ -296,6 +312,11 @@ function update(dt, now) {
     }
   }
   if (solo && phase === 'play') botUpdate(dt, now);
+  if (phase === 'play') for (const b of boosts) {
+    if (b.taken || now < countEnd + b.t || now > countEnd + b.t + BOOST_LIFE) continue;
+    if (Math.hypot(me.x - b.x, me.y - b.y) < R + 12) { b.taken = true; me.boostUntil = now + BOOST_MS; send('pick', { id: b.id }); }
+    else if (solo && Math.hypot(opp.x - b.x, opp.y - b.y) < R + 12) { b.taken = true; opp.boostUntil = now + BOOST_MS; }
+  }
   if (!solo && phase !== 'menu' && now - lastSend > 50) { lastSend = now; send('st', { x: Math.round(me.x), y: Math.round(me.y), a: +me.a.toFixed(2) }); }
   const k = Math.min(1, dt * 14);
   opp.x += (opp.tx - opp.x) * k; opp.y += (opp.ty - opp.y) * k;
@@ -319,14 +340,22 @@ function update(dt, now) {
 }
 
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
-function drawPlayer(p, col, name, hp, hit) {
+function drawPlayer(p, col, name, hp, hit, now) {
   ctx.save(); ctx.translate(p.x, p.y);
+  if (now < p.boostUntil) { ctx.beginPath(); ctx.arc(0, 0, R + 6 + Math.sin(now / 60) * 2, 0, Math.PI * 2); ctx.strokeStyle = COL_BOOST; ctx.lineWidth = 3; ctx.stroke(); }
   ctx.rotate(p.a); ctx.fillStyle = '#f3f0ff'; ctx.fillRect(R - 4, -4, 16, 8); ctx.rotate(-p.a);
   ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = hit > 0 ? '#ffffff' : col; ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = '#140f2e'; ctx.stroke();
   ctx.font = '600 13px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#f3f0ff';
   ctx.fillText(name, 0, -R - 16);
   for (let i = 0; i < MAXHP; i++) { ctx.fillStyle = i < hp ? col : '#342a6b'; ctx.fillRect(-MAXHP * 6 + i * 12 + 1, -R - 11, 10, 5); }
+  if (now < p.tauntUntil) {
+    ctx.font = '800 15px Inter, sans-serif'; const tw = ctx.measureText(TAUNT).width + 22, by = -R - 62;
+    const bx = Math.max(-p.x + 4, Math.min(W - p.x - tw - 4, -tw / 2));
+    ctx.fillStyle = '#ffffff'; rr(bx, by, tw, 30, 10); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-7, by + 30); ctx.lineTo(7, by + 30); ctx.lineTo(0, by + 38); ctx.fill();
+    ctx.fillStyle = '#1a1238'; ctx.textAlign = 'left'; ctx.fillText(TAUNT, bx + 11, by + 20);
+  }
   ctx.restore();
 }
 
@@ -337,8 +366,17 @@ function draw(now) {
   for (let y = 40; y < HT; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
   ctx.fillStyle = '#342a6b'; for (const w of WALLS) { rr(w.x, w.y, w.w, w.h, 6); ctx.fill(); }
   for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, BR, 0, Math.PI * 2); ctx.fillStyle = b.mine ? COL_ME : COL_OPP; ctx.fill(); }
-  if (opp) drawPlayer(opp, COL_OPP, opp.name, opp.hp, oppFlash);
-  if (me) drawPlayer(me, COL_ME, myName + ' (vous)', me.hp, flash);
+  for (const b of boosts) {
+    if (b.taken || phase !== 'play' || now < countEnd + b.t || now > countEnd + b.t + BOOST_LIFE) continue;
+    const pulse = 1 + Math.sin(now / 150) * 0.12;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.scale(pulse, pulse);
+    ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fillStyle = 'rgba(47,212,138,.25)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = COL_BOOST; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(2, -9); ctx.lineTo(-5, 1); ctx.lineTo(0, 1); ctx.lineTo(-2, 9); ctx.lineTo(5, -1); ctx.lineTo(0, -1); ctx.closePath();
+    ctx.fillStyle = COL_BOOST; ctx.fill(); ctx.restore();
+  }
+  if (opp) drawPlayer(opp, COL_OPP, opp.name, opp.hp, oppFlash, now);
+  if (me) drawPlayer(me, COL_ME, myName + ' (vous)', me.hp, flash, now);
   if (flash > 0) { ctx.fillStyle = `rgba(255,93,115,${flash})`; ctx.fillRect(0, 0, W, HT); }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   if (phase === 'countdown') {
@@ -364,6 +402,10 @@ const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
 addEventListener('keydown', e => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
   keys.add(e.code);
+  if (e.code === 'KeyE' && me && opp && phase !== 'menu' && phase !== 'lobby') {
+    const t = performance.now();
+    if (t - lastTaunt > 1500) { lastTaunt = t; me.tauntUntil = t + TAUNT_MS; send('taunt', {}); }
+  }
   if ((phase === 'play' || phase === 'countdown') && GAME_KEYS.includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', e => keys.delete(e.code));
